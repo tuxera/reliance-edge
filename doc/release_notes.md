@@ -29,6 +29,9 @@ recent releases and a list of known issues.
 - Fix a bug where changing the timestamps or owner of a symbolic link itself
   (for example, with `touch -h` or `chown -h`) instead changed those of the file
   or directory that it points at.
+- Fix a bug where setting a timestamp before 1970 succeeded but stored a date in
+  the future (in 2106).  Such timestamps can't be stored by Reliance Edge, so
+  the update now fails with `ERANGE`.
 
 #### Upgrading from Reliance Edge v3.0
 

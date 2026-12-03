@@ -166,6 +166,9 @@ static int fuse_red_ftruncate(const char *pszPath, off_t size, struct fuse_file_
 static int fuse_red_fgetattr(const char *pszPath, struct stat *stbuf, struct fuse_file_info *pFileInfo);
 static int fgetattr_sub(struct stat *stbuf,  struct fuse_file_info *pFileInfo);
 static int fuse_red_utimens(const char *pszPath, const struct timespec tv[2]);
+#if (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1)
+static int timespec_to_redtime(const struct timespec *pTS, uint32_t *pulTime);
+#endif
 static void redstat_to_stat(const REDSTAT *pRedSB, struct stat *pSB);
 static mode_t redmode_to_mode(uint16_t uRedMode);
 static int rederrno_to_errno(int32_t rederrno);
@@ -1357,22 +1360,14 @@ static int fuse_red_utimens(
             */
             pulTimes = NULL;
         }
-        else if((sizeof(tv[0U].tv_sec) > 4U) && ((tv[0U].tv_sec > (time_t)UINT32_MAX) || (tv[1U].tv_sec > (time_t)UINT32_MAX)))
-        {
-            /*  tv_sec is larger than the maximum value that Reliance Edge can
-                store.
-            */
-            result = -ERANGE;
-        }
         else
         {
-            /*  Reliance Edge timestamps have a one-second resolution.  Truncate
-                the provided timestamps.  Do _not_ round to the nearest second,
-                since that could result in timestamps in the future.  Better to
-                round down.
-            */
-            aulTimes[0U] = (uint32_t)tv[0U].tv_sec;
-            aulTimes[1U] = (uint32_t)tv[1U].tv_sec;
+            result = timespec_to_redtime(&tv[0U], &aulTimes[0U]);
+            if(result == 0)
+            {
+                result = timespec_to_redtime(&tv[1U], &aulTimes[1U]);
+            }
+
             pulTimes = aulTimes;
         }
 
@@ -1401,6 +1396,46 @@ static int fuse_red_utimens(
     return -ENOSYS;
   #endif
 }
+
+
+#if (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1)
+/** @brief Convert a timestamp provided by FUSE into a Reliance Edge timestamp.
+
+    @param pTS      The timestamp provided by FUSE.  Must not be `UTIME_NOW` or
+                    `UTIME_OMIT`.
+    @param pulTime  On successful return, populated with the Reliance Edge
+                    timestamp.
+
+    @return Returns 0 on success or a negative errno value on error.
+
+    @retval -ERANGE @p pTS is outside the range that Reliance Edge can store.
+*/
+static int timespec_to_redtime(
+    const struct timespec  *pTS,
+    uint32_t               *pulTime)
+{
+    int                     result = 0;
+
+    /*  Reliance Edge timestamps are unsigned 32-bit values, so they can't
+        represent times before 1970 or after 2106.
+    */
+    if((pTS->tv_sec < 0) || ((sizeof(pTS->tv_sec) > 4U) && (pTS->tv_sec > (time_t)UINT32_MAX)))
+    {
+        result = -ERANGE;
+    }
+    else
+    {
+        /*  Reliance Edge timestamps have a one-second resolution.  Truncate the
+            provided timestamp.  Do _not_ round to the nearest second, since
+            that could result in a timestamp in the future.  Better to round
+            down.
+        */
+        *pulTime = (uint32_t)pTS->tv_sec;
+    }
+
+    return result;
+}
+#endif /* (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1) */
 
 
 /** @brief Translate a ::REDSTAT structure into a POSIX stat structure.

@@ -15,6 +15,11 @@ recent releases and a list of known issues.
   than a `uint32_t`.  `REDTASKID` is a `uintptr_t` in FreeRTOS, SafeRTOS, and
   INTEGRITY, and a `uint32_t` elsewhere.
 
+#### FUSE Port Changes
+
+- Fix a bug which could cause reading a symbolic link to spuriously fail (for
+  example, with a "Too many levels of symbolic links" error).
+
 #### Upgrading from Reliance Edge v3.0
 
 If you have a custom port which uses the POSIX-like API with a

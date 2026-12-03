@@ -897,7 +897,7 @@ static int fuse_red_readlink(
 
     if(result == 0)
     {
-        if(red_readlink(szRedPath, pszBuffer, (uint32_t)nBufferSize) != 0)
+        if(red_readlink(szRedPath, pszBuffer, (uint32_t)nBufferSize) < 0)
         {
             result = rederrno_to_errno(red_errno);
         }

@@ -25,9 +25,33 @@
 /** @file
     @brief Implements a Reliance Edge FUSE (File System in User Space) port
            for Linux and Windows.
+
+    Two versions of the FUSE API are supported.  The version is selected at
+    compile time by `FUSE_USE_VERSION`, which may be defined on the compiler
+    command line:
+
+    - libfuse 3 (`FUSE_USE_VERSION` >= 30) is the default on Linux.
+    - libfuse 2 (`FUSE_USE_VERSION` < 30) is the default on Windows, since it is
+      the only FUSE API implemented by Dokany's FUSE wrapper (dokanfuse).  It
+      can also be used on Linux, for systems which don't have libfuse 3.
+
+    libfuse 2 is the API which is common to both platforms, so the file system
+    operations are implemented with the libfuse 2 signatures.  The operations
+    whose signatures were changed by libfuse 3 have `fuse3_red_*()` wrappers.
 */
-#define FUSE_USE_VERSION 26
-#include <fuse.h>
+#ifndef FUSE_USE_VERSION
+  #ifdef _WIN32
+    #define FUSE_USE_VERSION 26
+  #else
+    #define FUSE_USE_VERSION 31
+  #endif
+#endif
+
+#if FUSE_USE_VERSION >= 30
+  #include <fuse3/fuse.h>
+#else
+  #include <fuse.h>
+#endif
 #include <stdlib.h>
 #include <stdio.h>
 #include <stddef.h>
@@ -166,6 +190,19 @@ static int fuse_red_ftruncate(const char *pszPath, off_t size, struct fuse_file_
 static int fuse_red_fgetattr(const char *pszPath, struct stat *stbuf, struct fuse_file_info *pFileInfo);
 static int fgetattr_sub(struct stat *stbuf,  struct fuse_file_info *pFileInfo);
 static int fuse_red_utimens(const char *pszPath, const struct timespec tv[2]);
+#if FUSE_USE_VERSION >= 30
+static int fuse3_red_getattr(const char *pszPath, struct stat *stbuf, struct fuse_file_info *pFileInfo);
+static int fuse3_red_rename(const char *pszOldPath, const char *pszNewPath, unsigned int flags);
+static int fuse3_red_chmod(const char *pszPath, mode_t mode, struct fuse_file_info *pFileInfo);
+static int fuse3_red_chown(const char *pszPath, uid_t uid, gid_t gid, struct fuse_file_info *pFileInfo);
+static int fuse3_red_truncate(const char *pszPath, off_t size, struct fuse_file_info *pFileInfo);
+static int fuse3_red_readdir(const char *pszPath, void *pBuf, fuse_fill_dir_t filler, off_t offset, struct fuse_file_info *pFileInfo, enum fuse_readdir_flags flags);
+static void *fuse3_red_init(struct fuse_conn_info *conn, struct fuse_config *cfg);
+static int fuse3_red_utimens(const char *pszPath, const struct timespec tv[2], struct fuse_file_info *pFileInfo);
+#if (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1)
+static int utimens_now_omit(const char *pszRedPath, const struct timespec tv[2], uint32_t aulTimes[2]);
+#endif
+#endif
 #if (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1)
 static int timespec_to_redtime(const struct timespec *pTS, uint32_t *pulTime);
 #endif
@@ -183,17 +220,12 @@ static void string_replace(char *pszStr, size_t nMax, char cFind, char cReplace)
 
 static struct fuse_operations red_oper =
 {
-    .getattr = fuse_red_getattr,
     .access = fuse_red_access,
     .create = fuse_red_create,
     .mkdir = fuse_red_mkdir,
     .unlink = fuse_red_unlink,
     .rmdir = fuse_red_rmdir,
-    .rename = fuse_red_rename,
     .link = fuse_red_link,
-    .chmod = fuse_red_chmod,
-    .chown = fuse_red_chown,
-    .truncate = fuse_red_truncate,
     .open = fuse_red_open,
     .symlink = fuse_red_symlink,
     .readlink = fuse_red_readlink,
@@ -202,13 +234,34 @@ static struct fuse_operations red_oper =
     .statfs = fuse_red_statfs,
     .release = fuse_red_release,
     .fsync = fuse_red_fsync,
-    .readdir = fuse_red_readdir,
     .fsyncdir = fuse_red_fsyncdir,
-    .init = fuse_red_init,
     .destroy = fuse_red_destroy,
+
+    /*  Operations whose signatures differ between libfuse 2 and libfuse 3.
+        libfuse 3 has no ->ftruncate() or ->fgetattr(): the file info is instead
+        passed to ->truncate() and ->getattr().
+    */
+  #if FUSE_USE_VERSION >= 30
+    .getattr = fuse3_red_getattr,
+    .rename = fuse3_red_rename,
+    .chmod = fuse3_red_chmod,
+    .chown = fuse3_red_chown,
+    .truncate = fuse3_red_truncate,
+    .readdir = fuse3_red_readdir,
+    .init = fuse3_red_init,
+    .utimens = fuse3_red_utimens
+  #else
+    .getattr = fuse_red_getattr,
+    .rename = fuse_red_rename,
+    .chmod = fuse_red_chmod,
+    .chown = fuse_red_chown,
+    .truncate = fuse_red_truncate,
+    .readdir = fuse_red_readdir,
+    .init = fuse_red_init,
+    .utimens = fuse_red_utimens,
     .ftruncate = fuse_red_ftruncate,
-    .fgetattr = fuse_red_fgetattr,
-    .utimens = fuse_red_utimens
+    .fgetattr = fuse_red_fgetattr
+  #endif
 };
 
 
@@ -278,6 +331,7 @@ int main(
 {
     int                 result;
     bool                fShowHelp = false;
+    bool                fUsageError = false;
     struct fuse_args    args = FUSE_ARGS_INIT(argc, argv);
     REDSTATUS           status;     /* For RedOsBDevConfig() return value */
 
@@ -312,6 +366,7 @@ int main(
     {
         fprintf(stderr, "You need to specify a file name (option --dev) for Reliance Edge\n\n");
         fShowHelp = true;
+        fUsageError = true;
         goto ShowHelp;
     }
 
@@ -325,6 +380,7 @@ int main(
       #else
         fprintf(stderr, "You need to specify a Reliance Edge volume name or number (option --vol)\n\n");
         fShowHelp = true;
+        fUsageError = true;
         goto ShowHelp;
       #endif
     }
@@ -385,7 +441,18 @@ int main(
         args.argv[0] = (char *)"";
     }
 
-    return fuse_main(args.argc, args.argv, &red_oper, NULL);
+    result = fuse_main(args.argc, args.argv, &red_oper, NULL);
+
+    /*  After showing the help, libfuse 2's fuse_main() returns 1 but libfuse
+        3's returns 0.  If the help was shown because of a usage error, exit
+        with an error status regardless of the libfuse version.
+    */
+    if(fUsageError)
+    {
+        result = 1;
+    }
+
+    return result;
 }
 
 
@@ -1150,8 +1217,16 @@ static int fuse_red_readdir(
 
             /*  Supplying 0 as the "offset" of all dirents lets filler() know
                 that it should read all directory entries at once.
+
+                libfuse 3 added a flags parameter to filler(), but none of the
+                flags are needed.  (FUSE_FILL_DIR_DEFAULTS would be clearer than
+                a casted zero but it's a recent addition to libfuse 3.)
             */
+          #if FUSE_USE_VERSION >= 30
+            if(filler(pBuf, pDirent->d_name, &st, 0, (enum fuse_fill_dir_flags)0))
+          #else
             if(filler(pBuf, pDirent->d_name, &st, 0))
+          #endif
             {
                 break;
             }
@@ -1360,6 +1435,29 @@ static int fuse_red_utimens(
             */
             pulTimes = NULL;
         }
+      #if FUSE_USE_VERSION >= 30
+        /*  libfuse 3 passes along the special tv_nsec values which are
+            described by utimensat(2): UTIME_NOW to set a timestamp to the
+            current time and UTIME_OMIT to leave a timestamp unchanged.  libfuse
+            2 never does this, since the flag_utime_omit_ok flag isn't set by
+            this driver.
+        */
+        else if((tv[0U].tv_nsec == UTIME_NOW) && (tv[1U].tv_nsec == UTIME_NOW))
+        {
+            /*  As with utimensat(2), this is equivalent to a NULL time pointer.
+                Passing NULL rather than explicit times matters for permission
+                checks: red_utimesat() lets a non-owner with write access set
+                the current time, but only the owner may set explicit times.
+            */
+            pulTimes = NULL;
+        }
+        else if(    (tv[0U].tv_nsec == UTIME_NOW) || (tv[0U].tv_nsec == UTIME_OMIT)
+                 || (tv[1U].tv_nsec == UTIME_NOW) || (tv[1U].tv_nsec == UTIME_OMIT))
+        {
+            result = utimens_now_omit(szRedPath, tv, aulTimes);
+            pulTimes = aulTimes;
+        }
+      #endif
         else
         {
             result = timespec_to_redtime(&tv[0U], &aulTimes[0U]);
@@ -1396,6 +1494,250 @@ static int fuse_red_utimens(
     return -ENOSYS;
   #endif
 }
+
+
+#if FUSE_USE_VERSION >= 30
+
+/*  libfuse 3 does not have ->fgetattr().  Instead, ->getattr() has a file info
+    parameter, which is NULL if the file isn't open.
+*/
+static int fuse3_red_getattr(
+    const char             *pszPath,
+    struct stat            *stbuf,
+    struct fuse_file_info  *pFileInfo)
+{
+    int                     result;
+
+    if(pFileInfo != NULL)
+    {
+        result = fuse_red_fgetattr(pszPath, stbuf, pFileInfo);
+    }
+    else
+    {
+        result = fuse_red_getattr(pszPath, stbuf);
+    }
+
+    return result;
+}
+
+
+/*  libfuse 3 added the flags parameter, which has the renameat2(2) flags.
+*/
+static int fuse3_red_rename(
+    const char     *pszOldPath,
+    const char     *pszNewPath,
+    unsigned int    flags)
+{
+    int             result;
+
+    if(flags != 0U)
+    {
+        /*  RENAME_NOREPLACE and RENAME_EXCHANGE aren't supported by Reliance
+            Edge.  EINVAL is the errno which renameat2(2) specifies for a file
+            system that doesn't support one of the flags.  It's also what the
+            kernel returns for these flags with libfuse 2.
+        */
+        result = -EINVAL;
+    }
+    else
+    {
+        result = fuse_red_rename(pszOldPath, pszNewPath);
+    }
+
+    return result;
+}
+
+
+/*  libfuse 3 added the file info parameter, which may be NULL.  It isn't
+    needed, since the path is always provided.
+*/
+static int fuse3_red_chmod(
+    const char             *pszPath,
+    mode_t                  mode,
+    struct fuse_file_info  *pFileInfo)
+{
+    (void)pFileInfo;
+
+    return fuse_red_chmod(pszPath, mode);
+}
+
+
+/*  libfuse 3 added the file info parameter, which may be NULL.  It isn't
+    needed, since the path is always provided.
+*/
+static int fuse3_red_chown(
+    const char             *pszPath,
+    uid_t                   uid,
+    gid_t                   gid,
+    struct fuse_file_info  *pFileInfo)
+{
+    (void)pFileInfo;
+
+    return fuse_red_chown(pszPath, uid, gid);
+}
+
+
+/*  libfuse 3 does not have ->ftruncate().  Instead, ->truncate() has a file
+    info parameter, which is NULL if the file isn't open.
+*/
+static int fuse3_red_truncate(
+    const char             *pszPath,
+    off_t                   size,
+    struct fuse_file_info  *pFileInfo)
+{
+    int                     result;
+
+    if(pFileInfo != NULL)
+    {
+        result = fuse_red_ftruncate(pszPath, size, pFileInfo);
+    }
+    else
+    {
+        result = fuse_red_truncate(pszPath, size);
+    }
+
+    return result;
+}
+
+
+/*  libfuse 3 added the flags parameter.  The only flag is FUSE_READDIR_PLUS,
+    which is a hint that the file system is allowed to ignore.
+*/
+static int fuse3_red_readdir(
+    const char                 *pszPath,
+    void                       *pBuf,
+    fuse_fill_dir_t             filler,
+    off_t                       offset,
+    struct fuse_file_info      *pFileInfo,
+    enum fuse_readdir_flags     flags)
+{
+    (void)flags;
+
+    return fuse_red_readdir(pszPath, pBuf, filler, offset, pFileInfo);
+}
+
+
+/*  libfuse 3 added the configuration parameter.
+*/
+static void *fuse3_red_init(
+    struct fuse_conn_info  *conn,
+    struct fuse_config     *cfg)
+{
+    /*  The default configuration doesn't need to be changed.
+    */
+    (void)cfg;
+
+    /*  libfuse 3 enables several kernel capabilities by default which libfuse 2
+        leaves disabled.  Most of those are harmless, but two of them would
+        change how this driver behaves, so disable them:
+
+        - FUSE_CAP_ATOMIC_O_TRUNC: The kernel passes O_TRUNC to ->open() instead
+          of calling ->truncate() prior to ->open().  That would break opening
+          with O_RDONLY | O_TRUNC, which Linux allows but red_open() does not.
+        - FUSE_CAP_HANDLE_KILLPRIV: The file system, rather than the kernel, is
+          responsible for clearing the setuid and setgid bits when a file is
+          written or truncated; Reliance Edge doesn't do that.  Only enabled by
+          default prior to libfuse 3.17.
+
+        Clearing the bits in the want field works with every libfuse 3 version;
+        fuse_unset_feature_flag() is preferred but wasn't added until 3.17.
+    */
+    conn->want &= ~(uint32_t)(FUSE_CAP_ATOMIC_O_TRUNC | FUSE_CAP_HANDLE_KILLPRIV);
+
+    return fuse_red_init(conn);
+}
+
+
+/*  libfuse 3 added the file info parameter, which may be NULL.  It isn't
+    needed, since the path is always provided.
+*/
+static int fuse3_red_utimens(
+    const char             *pszPath,
+    const struct timespec   tv[2],
+    struct fuse_file_info  *pFileInfo)
+{
+    (void)pFileInfo;
+
+    return fuse_red_utimens(pszPath, tv);
+}
+
+
+#if (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1)
+/** @brief Compute the timestamps for ->utimens() when at least one of them is
+           `UTIME_NOW` or `UTIME_OMIT`.
+
+    red_utimesat() can either set both timestamps to the current time or set
+    both to the specified values.  This function is for the cases in between,
+    where it's necessary to supply the current time or the existing timestamp.
+
+    @param pszRedPath   The Reliance Edge path of the file whose timestamps are
+                        being updated.
+    @param tv           The access time (index 0) and modification time
+                        (index 1) provided by FUSE.
+    @param aulTimes     On successful return, populated with the access time
+                        (index 0) and modification time (index 1) to pass to
+                        red_utimesat().
+
+    @return Returns 0 on success or a negative errno value on error.
+
+    @retval -ERANGE A time in @p tv is outside the range that Reliance Edge can
+                    store.
+*/
+static int utimens_now_omit(
+    const char             *pszRedPath,
+    const struct timespec   tv[2],
+    uint32_t                aulTimes[2])
+{
+    int                     result = 0;
+    REDSTAT                 sb;
+
+    /*  The existing timestamps are only needed for UTIME_OMIT, but it's simpler
+        to retrieve them unconditionally.  Like fuse_red_utimens(), don't follow
+        a symbolic link: if the path names one, the timestamps being updated are
+        those of the link itself.
+    */
+    if(red_fstatat(RED_AT_FDNONE, pszRedPath, &sb, RED_AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        result = rederrno_to_errno(red_errno);
+    }
+    else
+    {
+        uint8_t     i;
+        uint32_t    ulNow;
+
+        aulTimes[0U] = sb.st_atime;
+        aulTimes[1U] = sb.st_mtime;
+
+        /*  The current time is only needed for UTIME_NOW, but it's simpler
+            to retrieve it unconditionally.  This is the same clock that
+            red_utimesat() uses when it is told to use the current time.  Read
+            it once so that, if both are UTIME_NOW, they get the same value.
+        */
+        ulNow = RedOsClockGetTime();
+
+        for(i = 0U; (i < 2U) && (result == 0); i++)
+        {
+            if(tv[i].tv_nsec == UTIME_OMIT)
+            {
+                /*  Leave the existing timestamp unchanged.
+                */
+            }
+            else if(tv[i].tv_nsec == UTIME_NOW)
+            {
+                aulTimes[i] = ulNow;
+            }
+            else
+            {
+                result = timespec_to_redtime(&tv[i], &aulTimes[i]);
+            }
+        }
+    }
+
+    return result;
+}
+#endif /* (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1) */
+
+#endif /* FUSE_USE_VERSION >= 30 */
 
 
 #if (REDCONF_READ_ONLY == 0) && (REDCONF_INODE_TIMESTAMPS == 1)

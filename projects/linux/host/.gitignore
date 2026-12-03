@@ -1,4 +1,5 @@
 # Ignore executables created by this project.
+edge-u
 redchk
 redfmt
 redfuse

@@ -17,6 +17,13 @@ recent releases and a list of known issues.
 
 #### FUSE Port Changes
 
+- On Linux, the FUSE driver (`edge-u`) is now built with libfuse 3 by default.
+  libfuse 2 is deprecated and has been removed from some Linux distributions.
+  Building with libfuse 3 requires its development package (e.g., `libfuse3-dev`
+  on Debian and Ubuntu).  libfuse 2 is still supported for systems which do not
+  have libfuse 3: build with `make edge-u B_FUSE_VERSION=2`.  The Windows FUSE
+  driver is unchanged: it continues to use the libfuse 2 API, which is the API
+  implemented by Dokany.
 - Fix a bug which could cause reading a symbolic link to spuriously fail (for
   example, with a "Too many levels of symbolic links" error).
 - Fix a bug where data written at a file offset of 4 GB or higher was instead

@@ -19,6 +19,13 @@ recent releases and a list of known issues.
 
 - Fix a bug which could cause reading a symbolic link to spuriously fail (for
   example, with a "Too many levels of symbolic links" error).
+- Fix a bug where data written at a file offset of 4 GB or higher was instead
+  written at a lower offset (the offset modulo 4 GB).
+- Fix a bug which caused updates to the timestamps of a file or directory to
+  fail on any system with a 32-bit `long` and a 64-bit `time_t`.  This affected
+  Windows (DokanFUSE), where `long` is always 32-bit and `time_t` is 64-bit by
+  default, and also modern 32-bit Linux systems, where `long` is word-sized
+  (32-bit) and `time_t` has been widened to 64 bits to solve the Y2038 problem.
 
 #### Upgrading from Reliance Edge v3.0
 

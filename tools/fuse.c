@@ -977,7 +977,7 @@ static int fuse_red_write(
     REDFS_LOCK();
 
     iFd = (int32_t)pFileInfo->fh;
-    result = (int)red_pwrite(iFd, pcBuf, (uint32_t)size, (uint32_t)offset);
+    result = (int)red_pwrite(iFd, pcBuf, (uint32_t)size, (uint64_t)offset);
     if(result < 0)
     {
         result = rederrno_to_errno(red_errno);
@@ -1352,7 +1352,7 @@ static int fuse_red_utimens(
             */
             pulTimes = NULL;
         }
-        else if((sizeof(tv[0U].tv_sec) > 4U) && ((tv[0U].tv_sec > (long)UINT32_MAX) || (tv[1U].tv_sec > (long)UINT32_MAX)))
+        else if((sizeof(tv[0U].tv_sec) > 4U) && ((tv[0U].tv_sec > (time_t)UINT32_MAX) || (tv[1U].tv_sec > (time_t)UINT32_MAX)))
         {
             /*  tv_sec is larger than the maximum value that Reliance Edge can
                 store.

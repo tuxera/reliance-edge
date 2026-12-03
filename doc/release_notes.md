@@ -26,6 +26,9 @@ recent releases and a list of known issues.
   Windows (DokanFUSE), where `long` is always 32-bit and `time_t` is 64-bit by
   default, and also modern 32-bit Linux systems, where `long` is word-sized
   (32-bit) and `time_t` has been widened to 64 bits to solve the Y2038 problem.
+- Fix a bug where changing the timestamps or owner of a symbolic link itself
+  (for example, with `touch -h` or `chown -h`) instead changed those of the file
+  or directory that it points at.
 
 #### Upgrading from Reliance Edge v3.0
 

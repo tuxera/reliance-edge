@@ -735,7 +735,12 @@ static int fuse_red_chown(
     result = red_make_full_path(pszPath, szRedPath, sizeof(szRedPath));
     if(result == 0)
     {
-        if(red_chown(szRedPath, (uint32_t)uid, (uint32_t)gid) != 0)
+        /*  FUSE has already followed any symbolic link that the caller wanted
+            followed.  If the path names a symbolic link, the caller is changing
+            the owner of the link itself (as with "chown -h"), so the link must
+            not be followed.
+        */
+        if(red_fchownat(RED_AT_FDNONE, szRedPath, (uint32_t)uid, (uint32_t)gid, RED_AT_SYMLINK_NOFOLLOW) != 0)
         {
             result = rederrno_to_errno(red_errno);
         }
@@ -1347,8 +1352,8 @@ static int fuse_red_utimens(
 
         if(tv == NULL)
         {
-            /*  For both utimens and red_utimes(), a NULL time pointer means to
-                use the current time.
+            /*  For both utimens and red_utimesat(), a NULL time pointer means
+                to use the current time.
             */
             pulTimes = NULL;
         }
@@ -1373,7 +1378,12 @@ static int fuse_red_utimens(
 
         if(result == 0)
         {
-            if(red_utimes(szRedPath, pulTimes) != 0)
+            /*  FUSE has already followed any symbolic link that the caller
+                wanted followed.  If the path names a symbolic link, the caller
+                is updating the timestamps of the link itself (as with
+                "touch -h"), so the link must not be followed.
+            */
+            if(red_utimesat(RED_AT_FDNONE, szRedPath, pulTimes, RED_AT_SYMLINK_NOFOLLOW) != 0)
             {
                 result = rederrno_to_errno(red_errno);
             }

@@ -319,7 +319,7 @@ static int
 getopt_internal(int nargc, char * const *nargv, const char *options,
     const REDOPTION *long_options, int32_t *idx, int flags)
 {
-    char *oli;              /* option letter list index */
+    const char *oli;        /* option letter list index */
     int optchar, short_too;
 
     if (options == NULL)

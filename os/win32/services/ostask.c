@@ -38,7 +38,7 @@
 
     @return The task ID.  Must not be 0.
 */
-uint32_t RedOsTaskId(void)
+REDTASKID RedOsTaskId(void)
 {
     return GetCurrentThreadId();
 }

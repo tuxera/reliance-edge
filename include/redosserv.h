@@ -79,7 +79,7 @@ void RedOsMutexRelease(void);
 #endif
 
 #if (REDCONF_TASK_COUNT > 1U) && (REDCONF_API_POSIX == 1)
-uint32_t RedOsTaskId(void);
+REDTASKID RedOsTaskId(void);
 #endif
 
 #if (REDCONF_API_POSIX == 1) && (REDCONF_POSIX_OWNER_PERM == 1)

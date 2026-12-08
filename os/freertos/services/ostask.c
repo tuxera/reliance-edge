@@ -44,23 +44,18 @@
 
     @return The task ID.  Must not be 0.
 */
-uint32_t RedOsTaskId(void)
+REDTASKID RedOsTaskId(void)
 {
-    /*  Simply casting the xTaskGetCurrentTaskHandle() return value results in
-        warnings from some compilers, so use variables.
+    /*  Simply casting the xTaskGetCurrentTaskHandle() return value results
+        in warnings from some compilers, so use a variable.
     */
     TaskHandle_t    xTask = xTaskGetCurrentTaskHandle();
-    uintptr_t       taskptr = (uintptr_t)xTask;
-    uint32_t        ulTaskPtr = (uint32_t)taskptr;
-
-    /*  Assert no information was lost casting from uintptr_t to uint32_t.
-    */
-    REDASSERT(ulTaskPtr == taskptr);
+    uintptr_t       TaskPtr = (uintptr_t)xTask;
 
     /*  NULL is a valid task handle in FreeRTOS, so add one to all task IDs.
     */
-    REDASSERT((ulTaskPtr + 1U) != 0U);
-    return ulTaskPtr + 1U;
+    REDASSERT((TaskPtr + 1U) != 0U);
+    return TaskPtr + 1U;
 }
 
 #endif

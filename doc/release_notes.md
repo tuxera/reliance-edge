@@ -5,6 +5,26 @@ recent releases and a list of known issues.
 
 ## Release History and Changes
 
+### Reliance Edge v3.x, Unscheduled Future Release
+
+#### Common Code Changes
+
+- Task IDs now have an OS-specific type, `REDTASKID`, defined in redostypes.h.
+  `RedOsTaskId()` returns a `REDTASKID`, and the task ID parameter of
+  `red_taskregister()` and `red_taskunregister()` is now a `REDTASKID` rather
+  than a `uint32_t`.  `REDTASKID` is a `uintptr_t` in FreeRTOS, SafeRTOS, and
+  INTEGRITY, and a `uint32_t` elsewhere.
+
+#### Upgrading from Reliance Edge v3.0
+
+If you have a custom port which uses the POSIX-like API with a
+`REDCONF_TASK_COUNT` greater than one, it must now define the `REDTASKID` type
+in redostypes.h, and `RedOsTaskId()` must return a `REDTASKID` rather than a
+`uint32_t`.  `REDTASKID` must be an unsigned integer type wide enough to hold
+any task ID: `uint32_t` suffices unless task IDs are derived from pointers on a
+64-bit target, in which case use `uintptr_t`.  See os/stub/include/redostypes.h
+for a template.
+
 ### Reliance Edge v3.0, May 2026
 
 #### Common Code Changes

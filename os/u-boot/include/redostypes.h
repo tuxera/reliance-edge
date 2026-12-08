@@ -51,5 +51,12 @@ typedef uint64_t REDTIMESTAMP;
 */
 typedef const struct UBOOT_DEV *REDBDEVCTX; /* In most places, this is an opaque structure pointer. */
 
+/** @brief Implementation-defined task ID type.
+
+    This must be an unsigned integer type, wide enough to hold the task ID
+    value returned by the OS.
+*/
+typedef uint32_t REDTASKID;
+
 
 #endif

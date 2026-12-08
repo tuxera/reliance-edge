@@ -51,5 +51,13 @@ typedef uint32_t REDTIMESTAMP;
 */
 typedef void *REDBDEVCTX;
 
+/** @brief Implementation-defined task ID type.
+
+    This must be an unsigned integer type, wide enough to hold the task ID
+    value returned by the OS.  For FreeRTOS, the task ID is derived from a
+    pointer, so uintptr_t is used to avoid truncation on 64-bit platforms.
+*/
+typedef uintptr_t REDTASKID;
+
 
 #endif

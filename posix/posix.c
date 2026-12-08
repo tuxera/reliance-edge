@@ -154,7 +154,7 @@ typedef struct sREDHANDLE
 typedef struct
 {
   #if REDCONF_TASK_COUNT > 1U
-    uint32_t    ulTaskId;   /**< ID of the task which owns this slot; 0 if free. */
+    REDTASKID   taskId;     /**< ID of the task which owns this slot; 0 if free. */
   #endif
     REDSTATUS   iErrno;     /**< Last error value. */
   #if REDCONF_API_POSIX_CWD == 1
@@ -197,9 +197,9 @@ static REDSTATUS DirInodeToPath(uint32_t ulDirInode, char *pszBuffer, uint32_t u
 static TASKSLOT *TaskFindSelf(void);
 #endif
 #if REDCONF_TASK_COUNT > 1U
-static TASKSLOT *TaskFind(uint32_t ulTaskId);
-static TASKSLOT *TaskRegister(uint32_t ulTaskId);
-static REDSTATUS TaskUnregister(uint32_t ulTaskId);
+static TASKSLOT *TaskFind(REDTASKID taskId);
+static TASKSLOT *TaskRegister(REDTASKID taskId);
+static REDSTATUS TaskUnregister(REDTASKID taskId);
 #endif
 #if REDCONF_API_POSIX_CWD == 1
 static REDSTATUS CwdCloseVol(bool fReset);
@@ -369,9 +369,9 @@ int32_t red_uninit(void)
     @note The task calling this function is _not_ automatically registered as a
           file system user.  For this reason, #red_errno is _not_ used: errors
           are returned directly.  The calling task may explicitly register
-          itself by providing its own task ID (or zero) for @p ulTaskId.
+          itself by providing its own task ID (or zero) for @p taskId.
 
-    @param ulTaskId The ID of the task to register as a file system user.  Must
+    @param taskId   The ID of the task to register as a file system user.  Must
                     be the same ID that RedOsTaskId() would return for that
                     task.  A value of zero is treated as a synonym for the task
                     ID of the calling task.
@@ -380,13 +380,13 @@ int32_t red_uninit(void)
 
     @retval 0           Operation was successful.
     @retval -RED_EINVAL The file system driver is uninitialized.
-    @retval -RED_EUSERS Cannot register @p ulTaskId as a file system user: too
+    @retval -RED_EUSERS Cannot register @p taskId as a file system user: too
                         many users.
 
     @sa red_taskunregister()
 */
 REDSTATUS red_taskregister(
-    uint32_t    ulTaskId)
+    REDTASKID   taskId)
 {
     REDSTATUS   ret;
 
@@ -394,7 +394,7 @@ REDSTATUS red_taskregister(
     {
         RedOsMutexAcquire();
 
-        if(TaskRegister((ulTaskId == 0U) ? RedOsTaskId() : ulTaskId) != NULL)
+        if(TaskRegister((taskId == 0U) ? RedOsTaskId() : taskId) != NULL)
         {
             ret = 0;
         }
@@ -426,10 +426,10 @@ REDSTATUS red_taskregister(
           file system user.  For this reason, #red_errno is _not_ used: errors
           are returned directly.
 
-    @param ulTaskId The ID of the file system task to unregister as a file
+    @param taskId   The ID of the file system task to unregister as a file
                     system user.  Must be the same ID that RedOsTaskId() would
-                    have returned for that task.  A value of zero treated as a
-                    synonym for the task ID of the calling task.
+                    have returned for that task.  A value of zero is treated as
+                    a synonym for the task ID of the calling task.
 
     @return A negated ::REDSTATUS code indicating the operation result.
 
@@ -439,14 +439,14 @@ REDSTATUS red_taskregister(
                         reference on an orphaned directory, and deleting that
                         directory inode failed with an I/O error.
     @retval -RED_EINVAL The file system driver is uninitialized.
-    @retval -RED_ENOENT @p ulTaskId is not a file system user.
+    @retval -RED_ENOENT @p taskId is not a file system user.
 
     @sa
     - red_taskregister()
     - red_uninit(), which unregisters _all_ tasks
 */
 REDSTATUS red_taskunregister(
-    uint32_t    ulTaskId)
+    REDTASKID   taskId)
 {
     REDSTATUS   ret;
 
@@ -454,7 +454,7 @@ REDSTATUS red_taskunregister(
     {
         RedOsMutexAcquire();
 
-        ret = TaskUnregister((ulTaskId == 0U) ? RedOsTaskId() : ulTaskId);
+        ret = TaskUnregister((taskId == 0U) ? RedOsTaskId() : taskId);
 
         RedOsMutexRelease();
     }
@@ -5127,14 +5127,14 @@ REDSTATUS *red_errnoptr(void)
     {
       #if REDCONF_TASK_COUNT > 1U
         TASKSLOT   *pTask;
-        uint32_t    ulTaskId = RedOsTaskId();
+        REDTASKID   taskId = RedOsTaskId();
 
         /*  If this task has used the file system before, it will already have
             a task slot, which includes the task-specific errno.
         */
         RedOsMutexAcquire();
 
-        pTask = TaskFind(ulTaskId);
+        pTask = TaskFind(taskId);
 
         RedOsMutexRelease();
 
@@ -5145,13 +5145,13 @@ REDSTATUS *red_errnoptr(void)
             */
             RedOsMutexAcquire();
 
-            pTask = TaskRegister(ulTaskId);
+            pTask = TaskRegister(taskId);
 
             RedOsMutexRelease();
 
             if(pTask != NULL)
             {
-                REDASSERT(pTask->ulTaskId == ulTaskId);
+                REDASSERT(pTask->taskId == taskId);
                 REDASSERT(pTask->iErrno == 0);
 
                 piErrno = &pTask->iErrno;
@@ -6814,22 +6814,22 @@ static TASKSLOT *TaskFindSelf(void)
 #if REDCONF_TASK_COUNT > 1U
 /** @brief Find the task slot for the given task.
 
-    @param ulTaskId The ID of the task to find.
+    @param taskId   The ID of the task to find.
 
     @return On success, returns a pointer to the ::TASKSLOT for the given
             task.  If the given task is not registered, returns `NULL`.
 */
 static TASKSLOT *TaskFind(
-    uint32_t    ulTaskId)
+    REDTASKID   taskId)
 {
     uint32_t    ulIdx;
     TASKSLOT   *pTask = NULL;
 
-    REDASSERT(ulTaskId != 0U);
+    REDASSERT(taskId != 0U);
 
     for(ulIdx = 0U; ulIdx < ARRAY_SIZE(gaTask); ulIdx++)
     {
-        if(gaTask[ulIdx].ulTaskId == ulTaskId)
+        if(gaTask[ulIdx].taskId == taskId)
         {
             pTask = &gaTask[ulIdx];
             break;
@@ -6843,7 +6843,7 @@ static TASKSLOT *TaskFind(
 /** @brief Register a task as a file system user, if it is not already
            registered as one.
 
-    @param ulTaskId The ID of the task to register as a file system user.
+    @param taskId   The ID of the task to register as a file system user.
 
     The caller must hold the FS mutex.
 
@@ -6852,26 +6852,26 @@ static TASKSLOT *TaskFind(
             are no free task slots, returns NULL.
 */
 static TASKSLOT *TaskRegister(
-    uint32_t    ulTaskId)
+    REDTASKID   taskId)
 {
     uint32_t    ulIdx;
     TASKSLOT   *pTask = NULL;
     TASKSLOT   *pFreeTask = NULL;
 
-    REDASSERT(ulTaskId != 0U);
+    REDASSERT(taskId != 0U);
 
     /*  Scan the task slots to determine if the task is registered as a file
         system task.
     */
     for(ulIdx = 0U; ulIdx < ARRAY_SIZE(gaTask); ulIdx++)
     {
-        if(gaTask[ulIdx].ulTaskId == ulTaskId)
+        if(gaTask[ulIdx].taskId == taskId)
         {
             pTask = &gaTask[ulIdx];
             break;
         }
 
-        if((pFreeTask == NULL) && (gaTask[ulIdx].ulTaskId == 0U))
+        if((pFreeTask == NULL) && (gaTask[ulIdx].taskId == 0U))
         {
             pFreeTask = &gaTask[ulIdx];
         }
@@ -6880,7 +6880,7 @@ static TASKSLOT *TaskRegister(
     if((pTask == NULL) && (pFreeTask != NULL))
     {
         pTask = pFreeTask;
-        pTask->ulTaskId = ulTaskId;
+        pTask->taskId = taskId;
     }
 
     return pTask;
@@ -6889,7 +6889,7 @@ static TASKSLOT *TaskRegister(
 
 /** @brief Unregister a task as a file system user.
 
-    @param ulTaskId The ID of the task to unregister as a file system user.
+    @param taskId   The ID of the task to unregister as a file system user.
 
     The caller must hold the FS mutex.
 
@@ -6900,12 +6900,12 @@ static TASKSLOT *TaskRegister(
                         enabled, and the task being unregistered held the last
                         reference on an orphaned directory, and deleting that
                         directory inode failed with an I/O error.
-    @retval -RED_ENOENT No file system user found with the @p ulTaskId ID.
+    @retval -RED_ENOENT No file system user found with the @p taskId ID.
 */
 static REDSTATUS TaskUnregister(
-    uint32_t    ulTaskId)
+    REDTASKID   taskId)
 {
-    TASKSLOT   *pTask = TaskFind(ulTaskId);
+    TASKSLOT   *pTask = TaskFind(taskId);
     REDSTATUS   ret;
 
     if(pTask == NULL)
@@ -6916,7 +6916,7 @@ static REDSTATUS TaskUnregister(
     {
         /*  Mark the task slot as available.
         */
-        pTask->ulTaskId = 0U;
+        pTask->taskId = 0U;
 
         /*  Reset errno so that, when the task slot is next used, the errno is
             initially zero.
